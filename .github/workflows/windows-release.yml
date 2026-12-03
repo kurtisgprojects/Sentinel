@@ -1,0 +1,23 @@
+name: Publish Aegis for Windows
+on:
+  push:
+    branches: ['claude/**']
+    paths: ['windows-release/**']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create the release (marked Latest; installed copies of Aegis read aegis-update.json from the latest release)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for d in windows-release/*/; do
+            v=$(basename "$d")
+            if gh release view "v$v" >/dev/null 2>&1; then echo "v$v exists"; continue; fi
+            files=("${d}aegis-$v.zip" "${d}aegis-update.json")
+            for f in "${d}"Aegis-Setup-*.exe; do [ -f "$f" ] && files+=("$f"); done
+            gh release create "v$v" "${files[@]}" --target main --latest --title "$v" --notes-file "${d}notes.md"
+          done
