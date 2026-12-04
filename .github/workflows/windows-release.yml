@@ -1,0 +1,135 @@
+name: Publish Aegis for Windows
+# Push windows-release/<version>/ (aegis-<version>.zip, aegis-update.json, notes.md) to a claude/** branch.
+# If that folder also has engine.json ({"ecs": "<castlabs electron-releases tag>"}), the installer is built first:
+# castlabs Electron (with Widevine), renamed to Aegis.exe, VMP-signed by castlabs EVS (secret EVS_PASSWORD), packed by
+# Inno Setup and test-installed. The release is only created when everything before it worked.
+on:
+  push:
+    branches: ['claude/**']
+    paths: ['windows-release/**']
+permissions:
+  contents: write
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      todo: ${{ steps.p.outputs.todo }}
+      installer: ${{ steps.p.outputs.installer }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          todo=""; inst=""
+          for d in windows-release/*/; do
+            v=$(basename "$d")
+            if gh release view "v$v" >/dev/null 2>&1; then echo "v$v exists"; continue; fi
+            todo="$v"
+            [ -f "${d}engine.json" ] && inst="$v"
+          done
+          echo "todo=$todo" >> "$GITHUB_OUTPUT"; echo "installer=$inst" >> "$GITHUB_OUTPUT"
+          echo "to publish: '$todo', installer for: '$inst'"
+
+  installer:
+    needs: plan
+    if: needs.plan.outputs.installer != ''
+    runs-on: windows-latest
+    env:
+      V: ${{ needs.plan.outputs.installer }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get castlabs Electron (Widevine) and rcedit
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = (Get-Content "windows-release/$env:V/engine.json" | ConvertFrom-Json).ecs
+          $asset = (gh release view $tag -R castlabs/electron-releases --json assets | ConvertFrom-Json).assets |
+            Where-Object { $_.name -match '^electron-v.*-win32-x64\.zip$' } | Select-Object -First 1
+          if (-not $asset) { throw "No win32-x64 zip on castlabs release $tag" }
+          Write-Host "Engine: $($asset.name)"
+          gh release download $tag -R castlabs/electron-releases -p $asset.name -D dl
+          Expand-Archive "dl/$($asset.name)" rt
+          Move-Item rt/electron.exe rt/Aegis.exe
+          Remove-Item rt/resources/default_app.asar -ErrorAction SilentlyContinue
+          Copy-Item windows-build/Aegis.ico rt/
+          gh release download v2.0.0 -R electron/rcedit -p rcedit-x64.exe -D dl
+      - name: Brand Aegis.exe (before signing)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & dl/rcedit-x64.exe rt/Aegis.exe --set-icon windows-build/Aegis.ico `
+            --set-version-string ProductName 'Aegis' --set-version-string FileDescription 'Aegis' --set-version-string InternalName 'Aegis' `
+            --set-version-string OriginalFilename 'Aegis.exe' --set-version-string CompanyName 'Kurtis' `
+            --set-file-version $env:V --set-product-version $env:V
+          if ($LASTEXITCODE -ne 0) { throw 'rcedit failed' }
+      - name: Widevine VMP signature (castlabs EVS)
+        shell: pwsh
+        env:
+          EVS_PASSWORD: ${{ secrets.EVS_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:EVS_PASSWORD) { throw 'The EVS_PASSWORD secret is missing (Settings > Secrets and variables > Actions)' }
+          python -m pip install --quiet --upgrade castlabs-evs
+          python -m castlabs_evs.account -n reauth -A kurtisgprojects -P $env:EVS_PASSWORD
+          if ($LASTEXITCODE -ne 0) { throw 'EVS sign-in failed' }
+          python -m castlabs_evs.vmp -n sign-pkg rt
+          if ($LASTEXITCODE -ne 0) { throw 'EVS signing failed' }
+          python -m castlabs_evs.vmp -n verify-pkg rt
+          if ($LASTEXITCODE -ne 0) { throw 'EVS signature check failed' }
+          Get-ChildItem rt -Filter *.sig | Format-Table Name, Length
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Expand-Archive "windows-release/$env:V/aegis-$env:V.zip" app
+          $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) { choco install innosetup -y --no-progress | Out-Null; $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $iscc /Q "/DAppVersion=$env:V" "/DAppSrc=$PWD\app" "/DRuntime=$PWD\rt" windows-build\aegis.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
+          Get-Item "windows-build/Output/Aegis-Setup-$env:V.exe" | Format-Table Name, Length
+      - name: Test-install, start Aegis, and check Widevine arrives
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $p = Start-Process "windows-build/Output/Aegis-Setup-$env:V.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/TASKS=""' -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "Installer exit code $($p.ExitCode)" }
+          $dir = "$env:LOCALAPPDATA\Programs\Aegis"
+          if (-not (Test-Path "$dir\Aegis.exe.sig")) { throw 'Aegis.exe.sig was not installed next to Aegis.exe' }
+          $a = Start-Process "$dir\Aegis.exe" -PassThru
+          $cdm = $null
+          for ($i = 0; $i -lt 30 -and -not $cdm; $i++) { Start-Sleep 3; $cdm = Get-ChildItem "$env:APPDATA\Aegis" -Recurse -Filter 'widevinecdm.dll' -ErrorAction SilentlyContinue | Select-Object -First 1 }
+          $alive = -not $a.HasExited
+          Get-Process Aegis -ErrorAction SilentlyContinue | Stop-Process -Force
+          if (-not $alive) { throw 'Aegis closed by itself during the test' }
+          if (-not $cdm) { throw 'Widevine (widevinecdm.dll) did not download within 90 s' }
+          Write-Host "Widevine OK: $($cdm.FullName)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: windows-build/Output/Aegis-Setup-*.exe
+          retention-days: 3
+
+  release:
+    needs: [plan, installer]
+    if: always() && needs.plan.outputs.todo != '' && (needs.installer.result == 'success' || needs.installer.result == 'skipped')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        if: needs.installer.result == 'success'
+        with:
+          name: installer
+          path: windows-release/${{ needs.plan.outputs.installer }}
+      - name: Create the release (marked Latest; installed copies of Aegis read aegis-update.json from the latest release)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for d in windows-release/*/; do
+            v=$(basename "$d")
+            if gh release view "v$v" >/dev/null 2>&1; then echo "v$v exists"; continue; fi
+            files=("${d}aegis-$v.zip" "${d}aegis-update.json")
+            for f in "${d}"Aegis-Setup-*.exe; do [ -f "$f" ] && files+=("$f"); done
+            gh release create "v$v" "${files[@]}" --target main --latest --title "$v" --notes-file "${d}notes.md"
+          done
