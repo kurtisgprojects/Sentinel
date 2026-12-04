@@ -1,0 +1,22 @@
+name: Publish Aegis for Android
+on:
+  push:
+    branches: ['claude/**']
+    paths: ['android-release/**']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create the release (never marked Latest, so the Windows updater feed is untouched)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for apk in android-release/Aegis-*.apk; do
+            v=$(basename "$apk" .apk); v=${v#Aegis-}
+            if gh release view "android-v$v" >/dev/null 2>&1; then echo "android-v$v exists"; continue; fi
+            gh release create "android-v$v" "$apk" --target main --latest=false \
+              --title "Aegis for Android $v" --notes-file "android-release/notes-$v.md"
+          done
