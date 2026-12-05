@@ -1,0 +1,53 @@
+name: Rename old releases from Aegis to Sentinel
+# One-off tidy-up after the rename (Dec 2026). Safe to run again: it only changes names that still say Aegis.
+# Kept as they are: the newest Windows release's aegis-update.json (copies from before 0.9.13 look for it), the
+# notes of 0.9.12 and 0.9.13 (they explain the rename), and every SHA-256 line.
+on:
+  push:
+    branches: ['claude/**']
+    paths: ['.github/workflows/rename-releases.yml']
+permissions:
+  contents: write
+jobs:
+  rename:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      R: ${{ github.repository }}
+    steps:
+      - name: Rename titles, notes and files
+        run: |
+          set -euo pipefail
+          latest=$(gh api "repos/$R/releases/latest" --jq .tag_name)
+          echo "Latest: $latest"
+          gh api "repos/$R/releases?per_page=100" --jq '.[] | @base64' > rel.txt
+          while read -r row; do
+            j=$(echo "$row" | base64 -d)
+            id=$(jq -r .id <<<"$j"); tag=$(jq -r .tag_name <<<"$j"); name=$(jq -r '.name // ""' <<<"$j")
+            case "$tag" in
+              android-v*) want="Sentinel for Android ${tag#android-v}" ;;
+              v*) want="Sentinel ${tag#v}" ;;
+              *) want="$name" ;;
+            esac
+            jq -r '.body // ""' <<<"$j" > body.md
+            if [ "$tag" != "v0.9.12" ] && [ "$tag" != "v0.9.13" ]; then
+              sed -i -E 's/Aegis-Setup-/Sentinel-Setup-/g; s/aegis-([0-9])/sentinel-\1/g; s/Aegis-([0-9])/Sentinel-\1/g; s/\bAegis\b/Sentinel/g' body.md
+            fi
+            jq -r '.body // ""' <<<"$j" > old.md
+            if [ "$want" != "$name" ] || ! cmp -s body.md old.md; then
+              echo "$tag: '$name' -> '$want'"
+              jq -n --arg n "$want" --rawfile b body.md '{name:$n, body:$b}' | gh api -X PATCH "repos/$R/releases/$id" --input - --jq .name
+            fi
+            jq -r '.assets[] | "\(.id) \(.name)"' <<<"$j" | while read -r aid an; do
+              nn="$an"
+              case "$an" in
+                aegis-update.json) [ "$tag" = "$latest" ] && continue; nn="sentinel-update.json" ;;
+                aegis-*) nn="sentinel-${an#aegis-}" ;;
+                Aegis-*) nn="Sentinel-${an#Aegis-}" ;;
+              esac
+              [ "$nn" = "$an" ] && continue
+              if jq -e --arg n "$nn" '.assets[] | select(.name == $n)' <<<"$j" >/dev/null; then echo "$tag: $nn already there, $an left as is"; continue; fi
+              echo "$tag: $an -> $nn"
+              gh api -X PATCH "repos/$R/releases/assets/$aid" -f name="$nn" --jq .name
+            done
+          done < rel.txt
