@@ -1,5 +1,5 @@
-; Sentinel installer (Inno Setup 6). Sentinel was called Aegis until 0.9.12; the file keeps its old name.
-; Build: ISCC.exe /DAppVersion=0.9.2 /DAppSrc=<folder with the app's boot.js, src, ui, node_modules> aegis.iss
+; Sentinel installer (Inno Setup 6). Sentinel was called Aegis until 0.9.12.
+; Build: ISCC.exe /DAppVersion=0.9.2 /DAppSrc=<folder with the app's boot.js, src, ui, node_modules> sentinel.iss
 ; Installs for the current Windows user only (no administrator needed), into %LOCALAPPDATA%\Programs\Sentinel (an
 ; Aegis install is updated where it is), so Sentinel's own signed updates can be written next to it. Your profile (%APPDATA%\Aegis) is never touched by the
 ; installer or the uninstaller.

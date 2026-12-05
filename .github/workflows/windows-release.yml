@@ -1,5 +1,6 @@
 name: Publish Sentinel for Windows
-# Push windows-release/<version>/ (aegis-<version>.zip, aegis-update.json, notes.md) to a claude/** branch.
+# Push windows-release/<version>/ (sentinel-<version>.zip, sentinel-update.json, aegis-update.json (the same note, for
+# copies from before 0.9.13), notes.md) to a claude/** branch.
 # If that folder also has engine.json ({"ecs": "<castlabs electron-releases tag>"}), the installer is built first:
 # castlabs Electron (with Widevine), renamed to Sentinel.exe (the browser was called Aegis before 0.9.12), VMP-signed by castlabs EVS (secret EVS_PASSWORD), packed by
 # Inno Setup and test-installed. The release is only created when everything before it worked.
@@ -83,10 +84,10 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          Expand-Archive "windows-release/$env:V/aegis-$env:V.zip" app
+          Expand-Archive "windows-release/$env:V/sentinel-$env:V.zip" app
           $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
           if (-not $iscc) { choco install innosetup -y --no-progress | Out-Null; $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
-          & $iscc /Q "/DAppVersion=$env:V" "/DAppSrc=$PWD\app" "/DRuntime=$PWD\rt" windows-build\aegis.iss
+          & $iscc /Q "/DAppVersion=$env:V" "/DAppSrc=$PWD\app" "/DRuntime=$PWD\rt" windows-build\sentinel.iss
           if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
           Get-Item "windows-build/Output/Sentinel-Setup-$env:V.exe" | Format-Table Name, Length
       - name: Test-install, start Sentinel, and check Widevine arrives
@@ -129,7 +130,7 @@ jobs:
           for d in windows-release/*/; do
             v=$(basename "$d")
             if gh release view "v$v" >/dev/null 2>&1; then echo "v$v exists"; continue; fi
-            files=("${d}aegis-$v.zip" "${d}aegis-update.json")
+            files=("${d}sentinel-$v.zip" "${d}sentinel-update.json" "${d}aegis-update.json")
             for f in "${d}"*-Setup-*.exe; do [ -f "$f" ] && files+=("$f"); done
-            gh release create "v$v" "${files[@]}" --target main --latest --title "$v" --notes-file "${d}notes.md"
+            gh release create "v$v" "${files[@]}" --target main --latest --title "Sentinel $v" --notes-file "${d}notes.md"
           done
