@@ -1,7 +1,7 @@
-name: Publish Aegis for Windows
+name: Publish Sentinel for Windows
 # Push windows-release/<version>/ (aegis-<version>.zip, aegis-update.json, notes.md) to a claude/** branch.
 # If that folder also has engine.json ({"ecs": "<castlabs electron-releases tag>"}), the installer is built first:
-# castlabs Electron (with Widevine), renamed to Aegis.exe, VMP-signed by castlabs EVS (secret EVS_PASSWORD), packed by
+# castlabs Electron (with Widevine), renamed to Sentinel.exe (the browser was called Aegis before 0.9.12), VMP-signed by castlabs EVS (secret EVS_PASSWORD), packed by
 # Inno Setup and test-installed. The release is only created when everything before it worked.
 on:
   push:
@@ -51,17 +51,17 @@ jobs:
           Write-Host "Engine: $($asset.name)"
           gh release download $tag -R castlabs/electron-releases -p $asset.name -D dl
           Expand-Archive "dl/$($asset.name)" rt
-          Move-Item rt/electron.exe rt/Aegis.exe
+          Move-Item rt/electron.exe rt/Sentinel.exe
           Remove-Item rt/resources/default_app.asar -ErrorAction SilentlyContinue
-          Copy-Item windows-build/Aegis.ico rt/
+          Copy-Item windows-build/Sentinel.ico rt/
           gh release download v2.0.0 -R electron/rcedit -p rcedit-x64.exe -D dl
-      - name: Brand Aegis.exe (before signing)
+      - name: Brand Sentinel.exe (before signing)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          & dl/rcedit-x64.exe rt/Aegis.exe --set-icon windows-build/Aegis.ico `
-            --set-version-string ProductName 'Aegis' --set-version-string FileDescription 'Aegis' --set-version-string InternalName 'Aegis' `
-            --set-version-string OriginalFilename 'Aegis.exe' --set-version-string CompanyName 'Kurtis' `
+          & dl/rcedit-x64.exe rt/Sentinel.exe --set-icon windows-build/Sentinel.ico `
+            --set-version-string ProductName 'Sentinel' --set-version-string FileDescription 'Sentinel' --set-version-string InternalName 'Sentinel' `
+            --set-version-string OriginalFilename 'Sentinel.exe' --set-version-string CompanyName 'Kurtis' `
             --set-file-version $env:V --set-product-version $env:V
           if ($LASTEXITCODE -ne 0) { throw 'rcedit failed' }
       - name: Widevine VMP signature (castlabs EVS)
@@ -88,27 +88,27 @@ jobs:
           if (-not $iscc) { choco install innosetup -y --no-progress | Out-Null; $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
           & $iscc /Q "/DAppVersion=$env:V" "/DAppSrc=$PWD\app" "/DRuntime=$PWD\rt" windows-build\aegis.iss
           if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
-          Get-Item "windows-build/Output/Aegis-Setup-$env:V.exe" | Format-Table Name, Length
-      - name: Test-install, start Aegis, and check Widevine arrives
+          Get-Item "windows-build/Output/Sentinel-Setup-$env:V.exe" | Format-Table Name, Length
+      - name: Test-install, start Sentinel, and check Widevine arrives
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $p = Start-Process "windows-build/Output/Aegis-Setup-$env:V.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/TASKS=""' -PassThru -Wait
+          $p = Start-Process "windows-build/Output/Sentinel-Setup-$env:V.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/TASKS=""' -PassThru -Wait
           if ($p.ExitCode -ne 0) { throw "Installer exit code $($p.ExitCode)" }
-          $dir = "$env:LOCALAPPDATA\Programs\Aegis"
-          if (-not (Test-Path "$dir\Aegis.exe.sig")) { throw 'Aegis.exe.sig was not installed next to Aegis.exe' }
-          $a = Start-Process "$dir\Aegis.exe" -PassThru
+          $dir = "$env:LOCALAPPDATA\Programs\Sentinel"
+          if (-not (Test-Path "$dir\Sentinel.exe.sig")) { throw 'Sentinel.exe.sig was not installed next to Sentinel.exe' }
+          $a = Start-Process "$dir\Sentinel.exe" -PassThru
           $cdm = $null
           for ($i = 0; $i -lt 30 -and -not $cdm; $i++) { Start-Sleep 3; $cdm = Get-ChildItem "$env:APPDATA\Aegis" -Recurse -Filter 'widevinecdm.dll' -ErrorAction SilentlyContinue | Select-Object -First 1 }
           $alive = -not $a.HasExited
-          Get-Process Aegis -ErrorAction SilentlyContinue | Stop-Process -Force
-          if (-not $alive) { throw 'Aegis closed by itself during the test' }
+          Get-Process Sentinel -ErrorAction SilentlyContinue | Stop-Process -Force
+          if (-not $alive) { throw 'Sentinel closed by itself during the test' }
           if (-not $cdm) { throw 'Widevine (widevinecdm.dll) did not download within 90 s' }
           Write-Host "Widevine OK: $($cdm.FullName)"
       - uses: actions/upload-artifact@v4
         with:
           name: installer
-          path: windows-build/Output/Aegis-Setup-*.exe
+          path: windows-build/Output/*-Setup-*.exe
           retention-days: 3
 
   release:
@@ -122,7 +122,7 @@ jobs:
         with:
           name: installer
           path: windows-release/${{ needs.plan.outputs.installer }}
-      - name: Create the release (marked Latest; installed copies of Aegis read aegis-update.json from the latest release)
+      - name: Create the release (marked Latest; installed copies read aegis-update.json from the latest release)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -130,6 +130,6 @@ jobs:
             v=$(basename "$d")
             if gh release view "v$v" >/dev/null 2>&1; then echo "v$v exists"; continue; fi
             files=("${d}aegis-$v.zip" "${d}aegis-update.json")
-            for f in "${d}"Aegis-Setup-*.exe; do [ -f "$f" ] && files+=("$f"); done
+            for f in "${d}"*-Setup-*.exe; do [ -f "$f" ] && files+=("$f"); done
             gh release create "v$v" "${files[@]}" --target main --latest --title "$v" --notes-file "${d}notes.md"
           done
