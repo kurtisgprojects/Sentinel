@@ -1,4 +1,4 @@
-name: Publish Aegis for Android
+name: Publish Sentinel for Android
 on:
   push:
     branches: ['claude/**']
@@ -14,9 +14,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for apk in android-release/Aegis-*.apk; do
-            v=$(basename "$apk" .apk); v=${v#Aegis-}
+          for apk in android-release/Sentinel-*.apk; do
+            v=$(basename "$apk" .apk); v=${v#Sentinel-}
             if gh release view "android-v$v" >/dev/null 2>&1; then echo "android-v$v exists"; continue; fi
             gh release create "android-v$v" "$apk" --target main --latest=false \
-              --title "Aegis for Android $v" --notes-file "android-release/notes-$v.md"
+              --title "Sentinel for Android $v" --notes-file "android-release/notes-$v.md"
           done
